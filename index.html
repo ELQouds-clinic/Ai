@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gesture Controlled 3D Particles</title>
+    
+    <!-- Tailwind CSS for UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; color: white; font-family: 'Inter', sans-serif; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        
+        /* Modern Glassmorphism UI */
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 10;
+            background: rgba(20, 20, 20, 0.6);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            padding: 20px;
+            width: 280px;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+            transition: transform 0.3s ease;
+        }
+
+        .btn-shape {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: #ccc;
+            padding: 8px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 0.9rem;
+            width: 100%;
+            text-align: left;
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .btn-shape:hover, .btn-shape.active {
+            background: rgba(64, 196, 255, 0.2);
+            border-color: rgba(64, 196, 255, 0.5);
+            color: white;
+            transform: translateX(5px);
+        }
+
+        .video-preview {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            width: 160px;
+            height: 120px;
+            border-radius: 12px;
+            overflow: hidden;
+            z-index: 10;
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            background: black;
+            transform: scaleX(-1); /* Mirror effect */
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+        }
+
+        #input_video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 20;
+            background: rgba(0,0,0,0.8);
+            padding: 20px 40px;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 10px;
+        }
+
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Status Indicator */
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #ff4444; /* Red for inactive */
+            display: inline-block;
+            margin-right: 8px;
+            box-shadow: 0 0 5px currentColor;
+        }
+        .status-dot.active {
+            background-color: #00ff88; /* Green for active */
+        }
+
+        input[type="color"] {
+            -webkit-appearance: none;
+            border: none;
+            width: 100%;
+            height: 35px;
+            border-radius: 8px;
+            cursor: pointer;
+            background: none;
+        }
+        input[type="color"]::-webkit-color-swatch-wrapper {
+            padding: 0;
+        }
+        input[type="color"]::-webkit-color-swatch {
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 8px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading">
+        <div class="spinner"></div>
+        <p>Initializing Camera & AI...</p>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <!-- UI Panel -->
+    <div id="ui-panel">
+        <div class="flex items-center mb-4">
+            <h2 class="text-lg font-bold text-white tracking-wider">PARTICLE<span class="text-blue-400">LAB</span></h2>
+        </div>
+
+        <div class="mb-6">
+            <div class="text-xs text-gray-400 mb-2 uppercase tracking-widest font-semibold">Status</div>
+            <div class="flex items-center text-sm text-gray-300 bg-white/5 p-2 rounded-lg">
+                <span id="hand-status" class="status-dot"></span>
+                <span id="status-text">Waiting for hands...</span>
+            </div>
+        </div>
+
+        <div class="mb-6">
+            <div class="text-xs text-gray-400 mb-2 uppercase tracking-widest font-semibold">Templates</div>
+            <button class="btn-shape active" onclick="setShape('heart')">❤️ Heart</button>
+            <button class="btn-shape" onclick="setShape('flower')">🌸 Cosmic Flower</button>
+            <button class="btn-shape" onclick="setShape('saturn')">🪐 Saturn</button>
+            <button class="btn-shape" onclick="setShape('buddha')">🧘 Meditating Figure</button>
+            <button class="btn-shape" onclick="setShape('fireworks')">🎆 Fireworks</button>
+        </div>
+
+        <div>
+            <div class="text-xs text-gray-400 mb-2 uppercase tracking-widest font-semibold">Appearance</div>
+            <input type="color" id="colorPicker" value="#40c4ff" onchange="updateColor(this.value)">
+            <div class="flex justify-between text-xs text-gray-500 mt-2">
+                <span>Density</span>
+                <span>High</span>
+            </div>
+        </div>
+        
+        <div class="mt-4 text-[10px] text-gray-500 italic">
+            Tip: Bring hands together to compress, pull apart to expand.
+        </div>
+    </div>
+
+    <!-- Camera Preview -->
+    <div class="video-preview">
+        <video id="input_video"></video>
+    </div>
+
+    <script>
+        // --- 1. CONFIGURATION ---
+        const CONFIG = {
+            particleCount: 15000,
+            baseColor: new THREE.Color('#40c4ff'),
+            particleSize: 0.12,
+            transitionSpeed: 0.05
+        };
+
+        // --- 2. THREE.JS SETUP ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 30;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        container.appendChild(renderer.domElement);
+
+        // --- 3. PARTICLE SYSTEM ---
+        let currentShape = 'heart';
+        const particlesGeometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(CONFIG.particleCount * 3);
+        const targetPositions = new Float32Array(CONFIG.particleCount * 3);
+        
+        // Initialize random positions
+        for (let i = 0; i < CONFIG.particleCount * 3; i++) {
+            positions[i] = (Math.random() - 0.5) * 50;
+            targetPositions[i] = positions[i];
+        }
+
+        particlesGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+        // Shader material for nicer glow
+        const particleMaterial = new THREE.PointsMaterial({
+            color: CONFIG.baseColor,
+            size: CONFIG.particleSize,
+            sizeAttenuation: true,
+            transparent: true,
+            opacity: 0.8,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+
+        const particleSystem = new THREE.Points(particlesGeometry, particleMaterial);
+        scene.add(particleSystem);
+
+        // --- 4. SHAPE GENERATORS (Math) ---
+        
+        function getPointOnHeart(t, p) {
+            // Heart curve equation
+            // x = 16sin^3(t)
+            // y = 13cos(t) - 5cos(2t) - 2cos(3t) - cos(4t)
+            // z = variational depth
+            
+            // To make it 3D, we rotate a 2D heart or use a specific 3D heart isosurface approximation
+            // Using a simpler parametric approach:
+            const phi = t * Math.PI * 2;
+            const theta = p * Math.PI;
+            
+            // A common 3D heart formula
+            const x = 16 * Math.pow(Math.sin(theta), 3) * Math.sin(phi);
+            const y = 13 * Math.cos(theta) - 5 * Math.cos(2 * theta) - 2 * Math.cos(3 * theta) - Math.cos(4 * theta);
+            const z = 16 * Math.pow(Math.sin(theta), 3) * Math.cos(phi);
+
+            return new THREE.Vector3(x, y, z).multiplyScalar(0.5);
+        }
+
+        function getPointOnSphere(i) {
+            const phi = Math.acos(-1 + (2 * i) / CONFIG.particleCount);
+            const theta = Math.sqrt(CONFIG.particleCount * Math.PI) * phi;
+            const r = 10;
+            return new THREE.Vector3(
+                r * Math.cos(theta) * Math.sin(phi),
+                r * Math.sin(theta) * Math.sin(phi),
+                r * Math.cos(phi)
+            );
+        }
+
+        function getPointOnSaturn(i) {
+            // 70% planet, 30% rings
+            if (i < CONFIG.particleCount * 0.7) {
+                // Planet body
+                const v = getPointOnSphere(i);
+                v.multiplyScalar(0.8);
+                return v;
+            } else {
+                // Rings
+                const angle = Math.random() * Math.PI * 2;
+                const distance = 12 + Math.random() * 8; // Ring radius 12-20
+                return new THREE.Vector3(
+                    Math.cos(angle) * distance,
+                    (Math.random() - 0.5) * 0.5, // Thin ring
+                    Math.sin(angle) * distance
+                ).applyAxisAngle(new THREE.Vector3(1, 0, 1).normalize(), 0.4); // Tilt
+            }
+        }
+
+        function getPointOnFlower(i) {
+            // Rhodonea Curve 3D generalization
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.random() * Math.PI;
+            const r = 10 * Math.sin(4 * theta) * Math.sin(4 * phi) + 12; // Modulate radius
+            
+            return new THREE.Vector3(
+                r * Math.sin(phi) * Math.cos(theta),
+                r * Math.sin(phi) * Math.sin(theta),
+                r * Math.cos(phi)
+            );
+        }
+
+        function getPointOnMeditatingFigure(i) {
+            // Approximation using stacked ellipsoids
+            // Head: Top, smaller
+            // Body: Middle
+            // Legs: Bottom, wide
+            
+            const r = Math.random();
+            let pos = new THREE.Vector3();
+
+            if (r < 0.2) {
+                // Head (Sphere)
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const phi = Math.acos(2 * v - 1);
+                pos.x = 2.5 * Math.sin(phi) * Math.cos(theta);
+                pos.y = 2.5 * Math.sin(phi) * Math.sin(theta) + 7; // Lift up
+                pos.z = 2.5 * Math.cos(phi);
+            } else if (r < 0.6) {
+                // Torso (Cylinder/Egg)
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const h = (v - 0.5) * 8;
+                const rad = 4 * (1 - Math.abs(h)/10); // Taper
+                pos.x = rad * Math.cos(theta);
+                pos.y = h + 1;
+                pos.z = rad * Math.sin(theta);
+            } else {
+                // Legs (Crossed - Torus section or flattened sphere)
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const phi = Math.PI * v; // Hemisphereish
+                
+                pos.x = 7 * Math.sin(phi) * Math.cos(theta);
+                pos.y = 3 * Math.cos(phi) - 4; // Flatten y, move down
+                pos.z = 6 * Math.sin(phi) * Math.sin(theta);
+            }
+            return pos;
+        }
+
+        function getPointFireworks(i) {
+            // Burst from center
+            const u = Math.random();
+            const v = Math.random();
+            const theta = 2 * Math.PI * u;
+            const phi = Math.acos(2 * v - 1);
+            const r = 15 * Math.pow(Math.random(), 0.3); // Clustering near surface
+            
+            return new THREE.Vector3(
+                r * Math.sin(phi) * Math.cos(theta),
+                r * Math.sin(phi) * Math.sin(theta),
+                r * Math.cos(phi)
+            );
+        }
+
+        function generateShape(type) {
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                let vec;
+                if (type === 'heart') {
+                    vec = getPointOnHeart(Math.random(), Math.random());
+                } else if (type === 'saturn') {
+                    vec = getPointOnSaturn(i);
+                } else if (type === 'flower') {
+                    vec = getPointOnFlower(i);
+                } else if (type === 'buddha') {
+                    vec = getPointOnMeditatingFigure(i);
+                } else if (type === 'fireworks') {
+                    vec = getPointFireworks(i);
+                }
+                
+                targetPositions[i * 3] = vec.x;
+                targetPositions[i * 3 + 1] = vec.y;
+                targetPositions[i * 3 + 2] = vec.z;
+            }
+        }
+
+        // Initialize default
+        generateShape('heart');
+
+        // --- 5. UI CONTROLS ---
+        window.setShape = (shape) => {
+            currentShape = shape;
+            generateShape(shape);
+            
+            // Update buttons
+            document.querySelectorAll('.btn-shape').forEach(btn => btn.classList.remove('active'));
+            const map = {
+                'heart': 0, 'flower': 1, 'saturn': 2, 'buddha': 3, 'fireworks': 4
+            };
+            const index = map[shape] !== undefined ? map[shape] : 0;
+            // Assuming order in HTML matches
+            const buttons = document.querySelectorAll('.btn-shape');
+            if(buttons[index]) buttons[index].classList.add('active');
+        };
+
+        window.updateColor = (hex) => {
+            particleMaterial.color.set(hex);
+        };
+
+        // --- 6. MEDIAPIPE HANDS SETUP ---
+        const videoElement = document.getElementById('input_video');
+        const statusText = document.getElementById('status-text');
+        const statusDot = document.getElementById('hand-status');
+        const loadingScreen = document.getElementById('loading');
+        
+        // Gesture State
+        let handDistance = 1.0; // Multiplier
+        let isHandsDetected = false;
+        let smoothedDistance = 1.0;
+
+        function onResults(results) {
+            loadingScreen.style.display = 'none';
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length === 2) {
+                isHandsDetected = true;
+                statusText.innerText = "Hands Connected";
+                statusText.style.color = "#4ade80";
+                statusDot.classList.add('active');
+
+                // Get index finger tips (Landmark 8) of both hands
+                const hand1 = results.multiHandLandmarks[0][8];
+                const hand2 = results.multiHandLandmarks[1][8];
+
+                // Calculate Euclidean distance in 2D (screen space)
+                // Coordinates are normalized [0,1]
+                const dx = hand1.x - hand2.x;
+                const dy = hand1.y - hand2.y;
+                const distance = Math.sqrt(dx*dx + dy*dy);
+
+                // Map distance to a reasonable scale factor
+                // Close hands (dist ~0.05) -> Scale 0.2
+                // Far hands (dist ~0.8) -> Scale 2.5
+                let targetDist = distance * 4; 
+                targetDist = Math.max(0.2, Math.min(targetDist, 3.0)); // Clamp
+
+                handDistance = targetDist;
+
+            } else {
+                isHandsDetected = false;
+                statusText.innerText = "Waiting for 2 hands...";
+                statusText.style.color = "#9ca3af";
+                statusDot.classList.remove('active');
+                
+                // Slowly return to default scale if hands lost
+                handDistance = 1.0;
+            }
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 320,
+            height: 240
+        });
+
+        cameraUtils.start();
+
+        // --- 7. ANIMATION LOOP ---
+        
+        let time = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            time += 0.01;
+
+            const posAttribute = particleSystem.geometry.attributes.position;
+            const currentPos = posAttribute.array;
+
+            // Smoothly interpolate current scale based on hands
+            smoothedDistance += (handDistance - smoothedDistance) * 0.1;
+
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                const i3 = i * 3;
+
+                // 1. Move towards target shape
+                currentPos[i3] += (targetPositions[i3] - currentPos[i3]) * CONFIG.transitionSpeed;
+                currentPos[i3 + 1] += (targetPositions[i3 + 1] - currentPos[i3 + 1]) * CONFIG.transitionSpeed;
+                currentPos[i3 + 2] += (targetPositions[i3 + 2] - currentPos[i3 + 2]) * CONFIG.transitionSpeed;
+
+                // 2. Add some "alive" noise movement
+                const noise = 0.05;
+                currentPos[i3] += (Math.random() - 0.5) * noise;
+                currentPos[i3+1] += (Math.random() - 0.5) * noise;
+                currentPos[i3+2] += (Math.random() - 0.5) * noise;
+            }
+
+            posAttribute.needsUpdate = true;
+
+            // Apply global rotation to the whole system
+            particleSystem.rotation.y = time * 0.2;
+            particleSystem.rotation.z = time * 0.05;
+
+            // Apply Hand-Controlled Scaling
+            // We scale the object itself, which is more performant than re-calculating points
+            particleSystem.scale.setScalar(smoothedDistance);
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+
+    </script>
+</body>
+</html>
